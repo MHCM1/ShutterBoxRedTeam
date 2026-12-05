@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ShutterBox Red Team — IDOR Hunter</title>
+<style>
+  :root{
+    --bg:#0a0b0f; --panel:#12141c; --panel2:#191c27; --border:#262a3a;
+    --fg:#e6e8f0; --muted:#8b90a6; --purple:#a855f7; --purpleHi:#c084fc;
+    --green:#22c55e; --cyan:#38bdf8; --amber:#f59e0b; --red:#ef4444;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font-family:"JetBrains Mono",ui-monospace,Consolas,monospace;font-size:13px}
+  a{color:var(--cyan)}
+  .bar{display:flex;align-items:center;gap:10px;background:var(--panel);
+    padding:14px 18px;border-bottom:1px solid var(--border)}
+  .bar b{font-size:20px}
+  .sb{color:var(--purpleHi)} .rt{color:var(--red)}
+  .chip{margin-left:auto;padding:6px 14px;border-radius:8px;font-weight:bold;
+    background:var(--panel2);color:var(--muted)}
+  .wrap{display:flex;min-height:calc(100vh - 57px)}
+  .side{width:320px;flex:none;background:var(--panel);border-right:1px solid var(--border);
+    padding:14px 16px;overflow:auto}
+  .side h3{color:var(--cyan);font-size:13px;margin:16px 0 8px}
+  label.l{display:block;color:var(--muted);font-size:11px;font-weight:bold;margin:8px 0 3px}
+  input,select{width:100%;background:var(--panel2);color:var(--fg);border:1px solid var(--border);
+    border-radius:8px;padding:8px;font-family:inherit;font-size:12px}
+  .switch{display:flex;align-items:center;gap:8px;margin:8px 0}
+  .switch input{width:auto}
+  button{width:100%;border:0;border-radius:8px;padding:11px;font-family:inherit;
+    font-weight:bold;cursor:pointer;margin-top:8px;color:#fff}
+  #launch{background:var(--red)} #runall{background:var(--purple)}
+  #stopb{background:var(--panel2);color:var(--muted)}
+  #reportb{background:var(--panel2);color:var(--cyan)}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .note{color:var(--muted);font-size:11px;margin-top:10px;line-height:1.5}
+  .main{flex:1;display:flex;flex-direction:column;padding:12px;min-width:0}
+  .tabs{display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap}
+  .tab{background:var(--panel2);color:var(--fg);padding:7px 12px;border-radius:8px;cursor:pointer}
+  .tab.active{background:var(--purple)}
+  .pane{display:none;flex:1;background:var(--panel);border-radius:10px;padding:12px;overflow:auto;min-height:420px}
+  .pane.active{display:block}
+  pre{white-space:pre-wrap;word-break:break-word;margin:0;font:inherit}
+  .log .i{color:var(--fg)} .log .good{color:var(--green)} .log .warn{color:var(--amber)}
+  .log .err{color:var(--red)} .log .attack{color:var(--purpleHi)} .log .hdr{color:var(--purpleHi)}
+  .log .muted{color:var(--muted)}
+  .net .row{color:var(--muted)} .net .tgt{color:var(--red)} .net .body{color:var(--green);padding-left:18px}
+  .banner{padding:12px;border-radius:8px;background:var(--panel2);color:var(--muted);margin-bottom:10px}
+  .ev{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .card{background:var(--bg);border-radius:8px;padding:10px;min-height:200px}
+  .card h4{margin:0 0 6px} .loothead{color:var(--amber)} .shothead{color:var(--cyan)}
+  .loot .s{color:var(--purpleHi)} .msg{color:var(--green)}
+  .card img{max-width:100%;border-radius:6px;border:1px solid var(--border)}
+  /* cvss */
+  .cvss{display:flex;gap:16px;flex-wrap:wrap}
+  .score{background:var(--panel2);border-radius:14px;width:200px;height:120px;display:flex;
+    flex-direction:column;align-items:center;justify-content:center;border:2px solid var(--muted)}
+  .score .n{font-size:44px;font-weight:bold} .score .sev{font-weight:bold}
+  .metrics{flex:1;min-width:280px}
+  .metrics .mrow{display:flex;align-items:center;gap:10px;margin:6px 0}
+  .metrics .mrow span{flex:none;width:150px;color:var(--fg)}
+  .vec{color:var(--cyan);margin:10px 0;word-break:break-all}
+  @media(max-width:780px){.wrap{flex-direction:column}.side{width:auto}.ev{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="bar">
+  <b class="sb">◣ SHUTTERBOX</b><b class="rt">// RED TEAM</b>
+  <span id="chip" class="chip">IDLE</span>
+</div>
+<div class="wrap">
+  <aside class="side">
+    <h3>TARGET</h3>
+    <label class="l">Base URL</label>
+    <input id="base" value="https://shutterbox-zeta.vercel.app/" />
+    <label class="l">Flaw</label>
+    <select id="flaw"></select>
+    <label class="l">Attacker (lab user)</label>
+    <select id="attacker"></select>
+    <label class="l">Target object id</label>
+    <input id="target" value="2" />
+    <h3>OPTIONS</h3>
+    <div class="switch"><input type="checkbox" id="writes" /><label for="writes">Allow writes (IDOR-2/3/6)</label></div>
+    <button id="launch">⚔ LAUNCH ATTACK</button>
+    <button id="runall">⚔⚔ RUN ALL FLAWS</button>
+    <button id="stopb" disabled>■ STOP</button>
+    <button id="reportb">📄 DOWNLOAD REPORT</button>
+    <div id="status" class="note">Ready.</div>
+    <div class="note">Authorized testing only. Shutterbox is the owner's own lab.</div>
+  </aside>
+  <main class="main">
+    <div class="tabs">
+      <div class="tab active" data-p="log">⚔ Attack Log</div>
+      <div class="tab" data-p="net">🌐 Network</div>
+      <div class="tab" data-p="inspect">🔍 Inspect</div>
+      <div class="tab" data-p="evidence">📸 Evidence</div>
+      <div class="tab" data-p="cvss">🎯 CVSS</div>
+    </div>
+    <div class="pane log active" id="pane-log"><pre id="log"></pre></div>
+    <div class="pane net" id="pane-net"><pre id="net"></pre></div>
+    <div class="pane" id="pane-inspect"><pre id="inspect"></pre></div>
+    <div class="pane" id="pane-evidence">
+      <div class="banner" id="banner">No run yet.</div>
+      <div class="ev">
+        <div class="card"><h4 class="loothead">💰 LOOT / EXFILTRATED DATA</h4><pre id="loot" class="loot"></pre></div>
+        <div class="card"><h4 class="shothead">📸 SCREENSHOT</h4><div id="shot">(screenshot appears here)</div></div>
+      </div>
+    </div>
+    <div class="pane" id="pane-cvss">
+      <div class="cvss">
+        <div>
+          <div class="score" id="scoreBox"><div class="n" id="scoreN">—</div><div class="sev" id="scoreSev"></div></div>
+          <div class="vec" id="vec"></div>
+        </div>
+        <div class="metrics" id="metrics"></div>
+      </div>
+    </div>
+  </main>
+</div>
+<script>
+// ---------- CVSS v3.1 (ported from idor_hunter/cvss.py) ----------
+const AV={N:.85,A:.62,L:.55,P:.2},AC={L:.77,H:.44},UI={N:.85,R:.62},
+      CIA={H:.56,L:.22,N:0},PR={U:{N:.85,L:.62,H:.27},C:{N:.85,L:.68,H:.5}};
+const ORDER=["AV","AC","PR","UI","S","C","I","A"];
+const NAMES={AV:{N:"Network",A:"Adjacent",L:"Local",P:"Physical"},AC:{L:"Low",H:"High"},
+  PR:{N:"None",L:"Low",H:"High"},UI:{N:"None",R:"Required"},S:{U:"Unchanged",C:"Changed"},
+  C:{H:"High",L:"Low",N:"None"},I:{H:"High",L:"Low",N:"None"},A:{H:"High",L:"Low",N:"None"}};
+const LABELS={AV:"Attack Vector",AC:"Attack Complexity",PR:"Privileges Required",
+  UI:"User Interaction",S:"Scope",C:"Confidentiality",I:"Integrity",A:"Availability"};
+function roundup(x){let i=Math.round(x*100000);return i%10000===0?i/100000:(Math.floor(i/10000)+1)/10;}
+function sevOf(s){return s<=0?"None":s<4?"Low":s<7?"Medium":s<9?"High":"Critical";}
+function sevColor(s){return{None:"#8b90a6",Low:"#22c55e",Medium:"#f59e0b",High:"#fb923c",Critical:"#ef4444"}[s];}
+function cvssScore(m){
+  const iss=1-(1-CIA[m.C])*(1-CIA[m.I])*(1-CIA[m.A]);
+  const impact=m.S==="U"?6.42*iss:7.52*(iss-0.029)-3.25*Math.pow(iss-0.02,15);
+  const expl=8.22*AV[m.AV]*AC[m.AC]*PR[m.S][m.PR]*UI[m.UI];
+  if(impact<=0)return 0;
+  return m.S==="U"?roundup(Math.min(impact+expl,10)):roundup(Math.min(1.08*(impact+expl),10));
+}
+function parseVec(v){const o={};(v||"").split("/").forEach(p=>{const[k,val]=p.split(":");if(ORDER.includes(k))o[k]=val;});return o;}
+function curMetrics(){const m={};ORDER.forEach(k=>m[k]=document.getElementById("m_"+k).value);return m;}
+function renderCvss(){
+  const m=curMetrics(),s=cvssScore(m),sev=sevOf(s),c=sevColor(sev);
+  document.getElementById("scoreN").textContent=s.toFixed(1);
+  document.getElementById("scoreN").style.color=c;
+  const se=document.getElementById("scoreSev");se.textContent=sev.toUpperCase();se.style.color=c;
+  document.getElementById("scoreBox").style.borderColor=c;
+  document.getElementById("vec").textContent="CVSS:3.1/"+ORDER.map(k=>k+":"+m[k]).join("/");
+}
+function buildMetrics(){
+  const wrap=document.getElementById("metrics");
+  ORDER.forEach(k=>{
+    const row=document.createElement("div");row.className="mrow";
+    const lab=document.createElement("span");lab.textContent=LABELS[k];
+    const sel=document.createElement("select");sel.id="m_"+k;
+    Object.keys(NAMES[k]).forEach(opt=>{const o=document.createElement("option");
+      o.value=opt;o.textContent=opt+" · "+NAMES[k][opt];sel.appendChild(o);});
+    sel.onchange=renderCvss;row.appendChild(lab);row.appendChild(sel);wrap.appendChild(row);
+  });
+}
+function setCvssVector(v){const o=parseVec(v);ORDER.forEach(k=>{if(o[k])document.getElementById("m_"+k).value=o[k];});renderCvss();}
+
+// ---------- tabs ----------
+document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>{
+  document.querySelectorAll(".tab").forEach(x=>x.classList.remove("active"));
+  document.querySelectorAll(".pane").forEach(x=>x.classList.remove("active"));
+  t.classList.add("active");
+  document.getElementById("pane-"+t.dataset.p).classList.add("active");
+});
+function show(p){document.querySelector('.tab[data-p="'+p+'"]').click();}
+
+// ---------- state ----------
+let META=null, FLAWMAP={}, es=null;
+const $=id=>document.getElementById(id);
+function logLine(t,level){const e=document.createElement("span");e.className=level||"i";
+  e.textContent=t+"\n";$("log").appendChild(e);$("pane-log").scrollTop=1e9;}
+function setChip(txt,color){const c=$("chip");c.textContent=txt;c.style.color=color||"#8b90a6";}
+
+async function init(){
+  META=await (await fetch("/api/meta")).json();
+  const fsel=$("flaw");
+  META.flaws.forEach(f=>{FLAWMAP[f.id]=f;const o=document.createElement("option");
+    o.value=f.id;o.textContent=f.id+" · "+f.name;fsel.appendChild(o);});
+  const asel=$("attacker");
+  META.users.forEach(u=>{const o=document.createElement("option");o.value=u;o.textContent=u;asel.appendChild(o);});
+  asel.value=META.default_attacker;
+  buildMetrics();
+  fsel.value="IDOR-4";syncFlaw();
+  fsel.onchange=syncFlaw;
+}
+function syncFlaw(){const f=FLAWMAP[$("flaw").value];$("target").value=f.default_target;setCvssVector(f.cvss_vector);}
+
+function clearPanes(){$("log").innerHTML="";$("net").innerHTML="";$("inspect").textContent="";
+  $("loot").innerHTML="";$("shot").textContent="(running…)";$("banner").textContent="Running…";}
+
+function startRun(params){
+  if(es){es.close();}
+  clearPanes();show("log");
+  $("launch").disabled=$("runall").disabled=true;$("stopb").disabled=false;
+  setChip("RUNNING","#38bdf8");$("status").textContent="Attack running…";
+  const qs=new URLSearchParams(params).toString();
+  es=new EventSource("/api/run?"+qs);
+  es.onmessage=ev=>{const d=JSON.parse(ev.data);handle(d.kind,d.payload);};
+  es.onerror=()=>{logLine("Stream closed.","warn");finish();};
+}
+function finish(){$("launch").disabled=$("runall").disabled=false;$("stopb").disabled=true;
+  if(es){es.close();es=null;}}
+
+function handle(kind,p){
+  if(kind==="log"){logLine(p.text,p.level);}
+  else if(kind==="network"){addNet(p);}
+  else if(kind==="verdict"){showVerdict(p);}
+  else if(kind==="finished"){$("status").textContent="Done. Download the report for the write-up.";finish();}
+}
+function addNet(it){
+  const line=document.createElement("span");line.className=it.is_target?"tgt":"row";
+  line.textContent=(it.is_target?"► ":"  ")+it.status+"  "+it.method+"  "+it.url+"\n";
+  $("net").appendChild(line);
+  if(it.is_target&&it.body){const b=document.createElement("span");b.className="body";
+    b.textContent="   ┌ response body\n   "+it.body.replace(/\n/g,"\n   ")+"\n   └\n";$("net").appendChild(b);}
+  $("pane-net").scrollTop=1e9;
+}
+function base(f){return(f||"").split("/").pop();}
+function showVerdict(r){
+  const V={OPEN:["🟥 VULNERABLE — IDOR CONFIRMED","#ef4444"],
+    CLOSED:["🟩 SECURE — access control enforced","#22c55e"],
+    UNKNOWN:["🟧 INCONCLUSIVE","#f59e0b"],
+    SKIPPED:["⚪ SKIPPED — enable 'Allow writes'","#8b90a6"],
+    ERROR:["🟠 ERROR","#f59e0b"]}[r.verdict]||[r.verdict,"#8b90a6"];
+  setChip(r.verdict,V[1]);
+  $("banner").style.color=V[1];
+  $("banner").textContent="["+r.flaw_id+"] "+V[0]+"\n"+(r.reason||"")+"\nHTTP "+r.http_status+" · "+(r.api_url||"");
+  // loot
+  const loot=$("loot");loot.innerHTML="";
+  (r.loot||[]).forEach(s=>{const e=document.createElement("div");e.className="s";e.textContent="⚑ "+s;loot.appendChild(e);});
+  if(r.participants&&r.participants.length){const e=document.createElement("div");e.style.color="#8b90a6";
+    e.textContent="participants: "+r.participants.join(", ");loot.appendChild(e);}
+  (r.messages||[]).forEach(m=>{const e=document.createElement("div");e.className="msg";
+    e.textContent=m.from+": "+m.body;loot.appendChild(e);});
+  // screenshot
+  const shot=$("shot");shot.innerHTML="";
+  if(r.screenshot){const img=document.createElement("img");img.src="/evidence/"+base(r.screenshot);shot.appendChild(img);}
+  else{shot.textContent="(no screenshot)";}
+  // inspect
+  let ins="── GET "+(r.api_url||"")+" ──\nHTTP "+r.http_status+"\n\n── raw JSON response ──\n"+(r.raw_response||"(empty)");
+  if(r.badge_text)ins+="\n\n── DOM badge ──\n  "+r.badge_text;
+  if(r.thread_dom)ins+="\n\n── rendered DOM (Elements) ──\n"+r.thread_dom;
+  $("inspect").textContent=ins;
+  if(r.cvss_vector)setCvssVector(r.cvss_vector);
+  show("evidence");
+}
+
+$("launch").onclick=()=>startRun({base:$("base").value,flaw:$("flaw").value,
+  target:$("target").value,attacker:$("attacker").value,writes:$("writes").checked?"1":"0",all:"0"});
+$("runall").onclick=()=>startRun({base:$("base").value,attacker:$("attacker").value,
+  writes:$("writes").checked?"1":"0",all:"1"});
+$("stopb").onclick=()=>{logLine("Stop requested (current flaw finishes).","warn");finish();};
+$("reportb").onclick=()=>{window.location="/api/report?base="+encodeURIComponent($("base").value);};
+init();
+</script>
+</body>
+</html>

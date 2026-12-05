@@ -57,9 +57,38 @@ IDOR-2, IDOR-3 and IDOR-6 change data (and IDOR-3 **deletes** a post). They only
 when the **Allow writes** switch is on; otherwise they're reported **SKIPPED**. Reseed
 the lab (`npm run db:seed`) after running the write flaws.
 
-## Install & run
+## Two ways to run it
 
-Needs Python 3.10+ and a desktop (it opens a window).
+### A) Browser-based console (deploy once, whole group opens a link)
+
+The same console as a web app: a Flask server runs the engine headless server-side
+and streams results to a dark dashboard over Server-Sent Events. No per-person Python
+setup — everyone just opens the URL.
+
+Local:
+
+```bash
+pip install -r webapp/requirements.txt
+python -m playwright install chromium
+python webapp/server.py            # http://localhost:8000
+```
+
+Deploy (either one):
+
+- **Render:** New → Blueprint → point at this repo. `render.yaml` builds `webapp/Dockerfile`.
+- **Any Docker host:**
+  ```bash
+  docker build -f webapp/Dockerfile -t shutterbox-redteam .
+  docker run -p 8000:8000 shutterbox-redteam
+  ```
+
+The Dockerfile uses Playwright's base image, so Chromium and its OS deps are already
+there. The deployed server reaches your target over the open internet; set the
+**Base URL** on the dashboard to your Shutterbox instance.
+
+### B) Desktop GUI
+
+Needs Python 3.10+ and a desktop (it opens a native window).
 
 ```bash
 pip install -r requirements.txt
@@ -67,9 +96,9 @@ python -m playwright install chromium
 python run.py
 ```
 
-Set the **Base URL** to your Shutterbox instance (local `http://localhost:5173` or a
-deployed lab), then either hit **LAUNCH ATTACK** for the selected flaw or **RUN ALL
-FLAWS** to sweep every one. Leave **Headless** off to watch the browser drive itself.
+Either way: set the **Base URL** to your Shutterbox instance (local `http://localhost:5173`
+or a deployed lab), then hit **LAUNCH ATTACK** for one flaw or **RUN ALL FLAWS** to sweep
+every one.
 
 ## Reports
 
@@ -94,6 +123,12 @@ idor_hunter/
   flaws.py             declarative flaw catalog: requests, proofs, CVSS, loot
   report.py            results -> Markdown findings report
   theme.py             colors / fonts
+webapp/
+  server.py            Flask app: runs the engine headless, streams over SSE
+  index.html           the browser console (same 5 views; CVSS calc in JS)
+  Dockerfile           Playwright base image + gunicorn
+  requirements.txt     flask, gunicorn, playwright
+render.yaml            one-click Render blueprint
 evidence/              screenshots + JSON reports + findings .md (gitignored)
 ```
 

@@ -1,0 +1,7 @@
+.git
+evidence/*
+!evidence/.gitkeep
+docs
+**/__pycache__
+*.pyc
+.venv

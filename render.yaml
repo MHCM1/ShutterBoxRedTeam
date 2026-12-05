@@ -1,0 +1,11 @@
+# One-click deploy on Render: New → Blueprint → point at this repo.
+services:
+  - type: web
+    name: shutterbox-redteam
+    runtime: docker
+    dockerfilePath: ./webapp/Dockerfile
+    dockerContext: .
+    plan: free
+    envVars:
+      - key: SBRT_NO_SANDBOX
+        value: "1"
