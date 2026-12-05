@@ -8,6 +8,15 @@ with a live **CVSS v3.1** calculator, and writes a shareable Markdown report.
 > **Authorized testing only.** Shutterbox is the owner's own lab and gives explicit
 > permission to be security-tested. Point this at nothing else.
 
+## Get a shareable link in ~2 minutes
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/MHCM1/ShutterBoxRedTeam)
+
+Click the button, sign in to Render with GitHub, and **Apply**. Render reads
+`render.yaml`, builds the web console, and gives you a public
+`https://<name>.onrender.com` URL anyone can paste into a browser. (Free tier sleeps
+when idle, so the first visit after a while takes ~30–60s to wake.)
+
 ![console](docs/evidence.png)
 
 ## How it works
