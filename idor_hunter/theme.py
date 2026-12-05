@@ -23,6 +23,7 @@ VERDICT = {
     "OPEN":    ("#1a0f12", RED),
     "CLOSED":  ("#0d1a12", GREEN),
     "UNKNOWN": ("#1a160d", AMBER),
+    "SKIPPED": (PANEL_2, MUTED),
     "ERROR":   ("#1a160d", AMBER),
     "IDLE":    (PANEL_2, MUTED),
     "RUNNING": ("#0d1620", CYAN),

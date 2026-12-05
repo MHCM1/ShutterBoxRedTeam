@@ -71,6 +71,8 @@ class App(ctk.CTk):
         self.worker: threading.Thread | None = None
         self.engine: AttackEngine | None = None
         self._shot_img = None  # keep a ref so the preview isn't GC'd
+        self.results: dict[str, dict] = {}  # latest result per flaw id
+        self._abort = False
 
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(1, weight=1)
@@ -152,6 +154,12 @@ class App(ctk.CTk):
         ctk.CTkSwitch(s, text="Headless", variable=self.headless_var,
                       font=_mono(12), progress_color=theme.PURPLE,
                       text_color=theme.FG).grid(row=r, column=0, sticky="w",
+                      padx=16, pady=(0, 6)); r += 1
+
+        self.writes_var = ctk.BooleanVar(value=False)
+        ctk.CTkSwitch(s, text="Allow writes (IDOR-2/3/6)", variable=self.writes_var,
+                      font=_mono(12), progress_color=theme.RED,
+                      text_color=theme.FG).grid(row=r, column=0, sticky="w",
                       padx=16, pady=(0, 8)); r += 1
 
         self._field_label(s, "slow_mo (ms)").grid(row=r, column=0, sticky="ew", padx=16); r += 1
@@ -171,11 +179,23 @@ class App(ctk.CTk):
             fg_color=theme.RED, hover_color="#dc2626", command=self._launch)
         self.launch_btn.grid(row=r, column=0, sticky="ew", padx=16, pady=(4, 6)); r += 1
 
+        self.runall_btn = ctk.CTkButton(
+            s, text="⚔⚔  RUN ALL FLAWS", font=_mono(12, "bold"), height=34,
+            fg_color=theme.PURPLE, hover_color=theme.PURPLE_HI,
+            command=self._run_all)
+        self.runall_btn.grid(row=r, column=0, sticky="ew", padx=16, pady=(0, 6)); r += 1
+
         self.stop_btn = ctk.CTkButton(
             s, text="■  STOP", font=_mono(12, "bold"), height=32,
             fg_color=theme.PANEL_2, hover_color=theme.BORDER,
             text_color=theme.MUTED, command=self._stop, state="disabled")
-        self.stop_btn.grid(row=r, column=0, sticky="ew", padx=16, pady=(0, 10)); r += 1
+        self.stop_btn.grid(row=r, column=0, sticky="ew", padx=16, pady=(0, 6)); r += 1
+
+        self.report_btn = ctk.CTkButton(
+            s, text="📄  SAVE REPORT", font=_mono(12, "bold"), height=32,
+            fg_color=theme.PANEL_2, hover_color=theme.BORDER,
+            text_color=theme.CYAN, command=self._save_report)
+        self.report_btn.grid(row=r, column=0, sticky="ew", padx=16, pady=(0, 10)); r += 1
 
         self.status_lbl = ctk.CTkLabel(s, text="Ready.", font=_mono(11),
                                        text_color=theme.MUTED, wraplength=280,
@@ -361,44 +381,91 @@ class App(ctk.CTk):
                                     fg_color=bg, text_color=fg)
 
     # ------------------------------------------------------------- run control
+    def _busy(self) -> bool:
+        return bool(self.worker and self.worker.is_alive())
+
+    def _begin_run(self, label: str):
+        self.log_view.clear(); self.net_view.clear()
+        self.inspect_view.clear(); self.loot_view.clear()
+        self.shot_label.configure(image=None, text="(running…)")
+        self._shot_img = None
+        self._abort = False
+        self.launch_btn.configure(state="disabled")
+        self.runall_btn.configure(state="disabled")
+        self.stop_btn.configure(state="normal")
+        self._set_verdict_chip("RUNNING")
+        self.status_lbl.configure(text=label)
+        self.tabs.set("⚔ Attack Log")
+        self.engine = AttackEngine(self._emit, EVIDENCE_DIR)
+
+    def _common_args(self):
+        return (self.url_var.get(), self.attacker_var.get(),
+                self.headless_var.get(), int(self.slow_var.get()),
+                self.writes_var.get())
+
     def _launch(self):
-        if self.worker and self.worker.is_alive():
+        if self._busy():
             return
         try:
             target_id = int(self.tid_var.get().strip())
         except ValueError:
             self.status_lbl.configure(text="Target id must be a number.")
             return
-
-        self.log_view.clear(); self.net_view.clear()
-        self.inspect_view.clear(); self.loot_view.clear()
-        self.shot_label.configure(image=None, text="(running…)")
-        self._shot_img = None
-
-        self.launch_btn.configure(state="disabled")
-        self.stop_btn.configure(state="normal")
-        self._set_verdict_chip("RUNNING")
-        self.status_lbl.configure(text="Attack running…")
-        self.tabs.set("⚔ Attack Log")
-
-        self.engine = AttackEngine(self._emit, EVIDENCE_DIR)
-        args = (self.url_var.get(), self._current_flaw_id(), target_id,
-                self.attacker_var.get(), self.headless_var.get(),
-                int(self.slow_var.get()))
-        self.worker = threading.Thread(target=self._run_engine, args=args, daemon=True)
+        self._begin_run("Attack running…")
+        url, attacker, headless, slow, writes = self._common_args()
+        self.worker = threading.Thread(
+            target=self._run_single,
+            args=(url, self._current_flaw_id(), target_id, attacker, headless, slow, writes),
+            daemon=True)
         self.worker.start()
 
-    def _run_engine(self, *args):
+    def _run_all(self):
+        if self._busy():
+            return
+        self._begin_run("Running all flaws…")
+        self.worker = threading.Thread(target=self._run_batch,
+                                       args=self._common_args(), daemon=True)
+        self.worker.start()
+
+    def _run_single(self, url, flaw_id, target_id, attacker, headless, slow, writes):
         try:
-            self.engine.run(*args)
+            self.engine.run(url, flaw_id, target_id, attacker, headless, slow, writes)
         except Exception as e:
             self._emit("log", {"level": "err", "text": f"Fatal: {e}"})
-            self._emit("done", {})
+        self._emit("finished", None)
+
+    def _run_batch(self, url, attacker, headless, slow, writes):
+        for fid, flaw in FLAWS.items():
+            if self._abort:
+                self._emit("log", {"level": "warn", "text": "Batch stopped."})
+                break
+            try:
+                self.engine.run(url, fid, flaw.default_target, attacker, headless, slow, writes)
+            except Exception as e:
+                self._emit("log", {"level": "err", "text": f"{fid} fatal: {e}"})
+        self._emit("finished", None)
 
     def _stop(self):
+        self._abort = True
         if self.engine:
             self.engine.stop()
-            self.status_lbl.configure(text="Stop requested…")
+        self.status_lbl.configure(text="Stop requested…")
+
+    def _save_report(self):
+        from .report import results_to_markdown
+        if not self.results:
+            self.status_lbl.configure(text="No results yet — run a flaw first.")
+            return
+        ordered = [self.results[k] for k in sorted(self.results)]
+        md = results_to_markdown(ordered, target=self.url_var.get())
+        import datetime as _dt
+        out = EVIDENCE_DIR / f"findings_{_dt.datetime.now():%Y%m%d_%H%M%S}.md"
+        try:
+            out.write_text(md)
+            self.status_lbl.configure(text=f"Report saved: {out.name}")
+            self.log_view.write(f"Report written: {out}", "good")
+        except Exception as e:
+            self.status_lbl.configure(text=f"Report failed: {e}")
 
     def _emit(self, kind: str, payload):
         self.q.put((kind, payload))
@@ -419,10 +486,18 @@ class App(ctk.CTk):
         elif kind == "network":
             self._add_network(payload)
         elif kind == "verdict":
+            self.results[payload.get("flaw_id", "?")] = payload
             self._show_verdict(payload)
         elif kind == "done":
+            pass  # per-flaw; buttons stay until the whole run finishes
+        elif kind == "finished":
             self.launch_btn.configure(state="normal")
+            self.runall_btn.configure(state="normal")
             self.stop_btn.configure(state="disabled")
+            opens = sum(1 for r in self.results.values() if r.get("verdict") == "OPEN")
+            self.status_lbl.configure(
+                text=f"Done. {len(self.results)} flaw(s) tested, {opens} OPEN. "
+                     "Save report for the write-up.")
 
     def _add_network(self, item: dict):
         tag = "target" if item.get("is_target") else "muted"
@@ -444,7 +519,10 @@ class App(ctk.CTk):
         head = {"OPEN": "🟥 VULNERABLE — IDOR CONFIRMED",
                 "CLOSED": "🟩 SECURE — access control enforced",
                 "UNKNOWN": "🟧 INCONCLUSIVE",
+                "SKIPPED": "⚪ SKIPPED — enable 'Allow writes' to run this",
                 "ERROR": "🟧 ERROR"}.get(verdict, verdict)
+        fid = res.get("flaw_id", "")
+        head = f"[{fid}] {head}"
         banner = (f"{head}\n{res.get('reason','')}\n"
                   f"HTTP {res.get('http_status')} · {res.get('api_url','')}")
         self.verdict_banner.configure(text=banner, text_color=fg, fg_color=bg)
@@ -457,10 +535,10 @@ class App(ctk.CTk):
                 self.loot_view.write("  ⚑ " + s, "attack")
             self.loot_view.write("")
         parts = res.get("participants") or []
-        self.loot_view.write(f"thread participants: {', '.join(parts) or '?'}",
-                             "muted")
-        self.loot_view.write(f"attacker: {res.get('attacker','?')} "
-                             f"(not a participant = IDOR)\n", "muted")
+        if parts:
+            self.loot_view.write(f"thread participants: {', '.join(parts)}", "muted")
+        self.loot_view.write(f"acting as: {res.get('attacker','?')} "
+                             f"(id {res.get('attacker_id')})\n", "muted")
         msgs = res.get("messages") or []
         if msgs:
             self.loot_view.write("── captured messages ──", "hdr")
